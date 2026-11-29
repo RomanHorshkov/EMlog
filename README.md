@@ -67,9 +67,9 @@ Release process
 Releases are tag-driven. See [RELEASING.md](./RELEASING.md) for the exact
 merge, tag, and publish flow. Each GitHub Release attaches both debs, a
 header+libs tarball, and `SHA256SUMS`. No GitHub release is published for
-the current version (1.5.1): its debs are built twice to one hash in
-kyr-build's noble build root, tagged `v1.5.1`, and pinned by sha256 in the
-consumers' `deps.txt`.
+the current version (1.5.2), nor for 1.5.1, the last tagged one: its debs are built
+twice to one hash in kyr-build's noble build root, tagged `v1.5.1`, and pinned by
+sha256 in the consumers' `deps.txt`.
 
 CI (`quality.yml`, cicd `c-quality`) runs the same wrappers, plus compiler portability (gcc + clang, `-Werror`), ThreadSanitizer and the package install + smoke test; `security.yml` runs GCC's `-fanalyzer`.
 
@@ -160,3 +160,5 @@ Build from a clean clone: `./utils/deps.sh sysroot && eval "$(./utils/deps.sh en
 ABI: `abi/layout.txt` is the committed public ABI of `app/emlog.h` (layouts, enumerator values, callbacks, function signatures, numeric constants), checked by kyr-build's gate through `utils/check_abi.sh` (pipeline stages `abi` and `abi-exports`): a changed line needs a raised major, a new public name a raised minor, and `libemlog.so` exports exactly the declared functions as `<name>@@EMLOG_<major>` (`utils/emlog.map`); `utils/emlog_project.sh` says what is public. Debs through kyr-build's `lib/deb.sh` (`X-Kyr-Tier`, byte-reproducible). Diagram: `docs/diagrams/abi_exports.puml`.
 
 Legacy names: the pipeline's legacy-names stage (the pinned kyr-build 3.2.0's `check_legacy_names.sh` and patterns) refuses a pre-kyr name in the tracked text; `legacy_names.allow` fences history only.
+
+History: 1.5.1 names the levels in one table. 1.5.2 takes the base CODE (CODE-1, checked by kyr-build 3.2.0's `kyr_code_style.sh` in the pipeline's stage `code-style`, mode gate): each file's card names its author and date, the sections carry their banners, the file-level variables are named `g_`; the release object is byte-identical, the API and ABI unchanged.
