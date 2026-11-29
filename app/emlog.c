@@ -4,6 +4,9 @@
  *
  * This file owns the global logger state, timestamp formatting cache, default stdout/stderr writer path, custom writer dispatch, and POSIX
  * errno text helper (emlog_log_errno) exposed by emlog.h.
+ *
+ * @author  Roman Horshkov <https://github.com/RomanHorshkov>
+ * @date    november 2025
  */
 
 #ifndef _GNU_SOURCE
@@ -31,7 +34,7 @@
 #endif
 
 /*****************************************************************************************************************************************
- * MARK: PRIVATE DEFINES
+ * PRIVATE DEFINES
  *****************************************************************************************************************************************
  */
 
@@ -81,10 +84,10 @@
 #endif
 
 /*****************************************************************************************************************************************
- * MARK: PRIVATE ENUMERATED VARIABLES
+ * PRIVATE ENUMERATED VARIABLES
  *****************************************************************************************************************************************
  */
-/** @brief levels.def counted under a name a row: a level listed twice does not compile, and _level_rows is held to it. */
+/** @brief levels.def counted under a name a row: a level listed twice does not compile, and g_level_rows is held to it. */
 enum
 {
 #define X(_level, _tag, _priority, _name, _alias) EML_LEVEL_ROW_##_level,
@@ -98,12 +101,12 @@ enum
 #undef X
 
 /*****************************************************************************************************************************************
- * MARK: PRIVATE STRUCTURED TYPES
+ * PRIVATE STRUCTURED TYPES
  *****************************************************************************************************************************************
  */
 
 /**
- * @brief Global logger configuration. G.mutex protects ONLY this struct
+ * @brief Global logger configuration. g_logger.mutex protects ONLY this struct
  *        (setters + the per-call snapshot in emlog_log) and is never held
  *        while formatting or invoking a writer — so a custom writer callback
  *        may safely call emlog_set_level()/emlog_set_writer()/etc.
@@ -119,20 +122,20 @@ static struct
     void*           writer_ud;   /**< User data passed to writer — same discipline as writer */
     unsigned        init_gen;    /**< Counts successful init calls */
     int             initialized; /**< Tracks whether init ran at least once */
-} G = {.min_level    = EML_LEVEL_INFO,
-       .use_ts       = 1,
-       .journal      = 0,
-       /* default: fastest path, do NOT fflush before the write. The
-        * caller controls this via emlog_set_writev_flush(). */
-       .writev_flush = 0,
-       .mutex        = PTHREAD_MUTEX_INITIALIZER,
-       .writer       = NULL,
-       .writer_ud    = NULL,
-       .init_gen     = 0,
-       .initialized  = 0};
+} g_logger = {.min_level    = EML_LEVEL_INFO,
+              .use_ts       = 1,
+              .journal      = 0,
+              /* default: fastest path, do NOT fflush before the write. The
+               * caller controls this via emlog_set_writev_flush(). */
+              .writev_flush = 0,
+              .mutex        = PTHREAD_MUTEX_INITIALIZER,
+              .writer       = NULL,
+              .writer_ud    = NULL,
+              .init_gen     = 0,
+              .initialized  = 0};
 
 /**
- * @brief Per-call snapshot of G, taken under G.mutex, used lock-free for the
+ * @brief Per-call snapshot of g_logger, taken under g_logger.mutex, used lock-free for the
  *        rest of the emit so config mutation can never race the write path.
  */
 typedef struct
@@ -157,7 +160,7 @@ typedef struct
  *        stdout/stderr/journal path takes NO lock: each thread formats into its
  *        own thread-local buffer and emits with one writev(2), which the kernel
  *        keeps whole for lines under PIPE_BUF on a pipe and does not interleave
- *        on a stream socket either. Separate from G.mutex by design.
+ *        on a stream socket either. Separate from g_logger.mutex by design.
  */
 static pthread_mutex_t g_emit_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -174,7 +177,7 @@ static _Atomic unsigned long g_dropped_pending;
  *        correct, but other threads' lines may be dropped while a writer
  *        callback runs.)
  */
-EML_THREAD_LOCAL static int _emitting_tls = 0;
+EML_THREAD_LOCAL static int g_emitting_tls = 0;
 
 /**
  * @brief Per-thread line assembly buffer. The emitted line (header + message +
@@ -183,7 +186,7 @@ EML_THREAD_LOCAL static int _emitting_tls = 0;
  *        Thread-local: no lock, no heap, and a writer callback receives a
  *        pointer into ITS calling thread's buffer, valid for the callback only.
  */
-EML_THREAD_LOCAL static char _line_tls[LOG_MAX_WRITE + 1];
+EML_THREAD_LOCAL static char g_line_tls[LOG_MAX_WRITE + 1];
 
 /** @brief What the header leaves for the message: the TRUNCATED notice ("TRUNCATED: message exceeded <n> bytes and was cut")
  *         reuses a header, so even the longest header leaves the whole notice room. */
@@ -194,35 +197,35 @@ EML_THREAD_LOCAL static char _line_tls[LOG_MAX_WRITE + 1];
 _Static_assert(LOG_MAX_WRITE > 4 + EML_NOTICE_ROOM, "the notice and the marker fit one atomic write");
 
 /*****************************************************************************************************************************************
- * MARK: PRIVATE VARIABLES DEFINITIONS
+ * PRIVATE VARIABLES DEFINITIONS
  *****************************************************************************************************************************************
  */
 
 /**
  * @brief Per-thread timestamp cache variables.
  */
-EML_THREAD_LOCAL static time_t _ts_cache_sec_tls = 0;
+EML_THREAD_LOCAL static time_t g_ts_cache_sec_tls = 0;
 
 /**
  * @brief Per-thread timestamp cache strings.
  */
-EML_THREAD_LOCAL static char _ts_cache_prefix_tls[32] = "";
+EML_THREAD_LOCAL static char g_ts_cache_prefix_tls[32] = "";
 
 /**
  * @brief Per-thread timezone offset cache string.
  */
-EML_THREAD_LOCAL static char _ts_cache_tz_tls[8] = "+00:00";
+EML_THREAD_LOCAL static char g_ts_cache_tz_tls[8] = "+00:00";
 
 /** @brief The levels, indexed by eml_level_t (levels.def). */
-static const eml_level_row_t _level_rows[] = {
+static const eml_level_row_t g_level_rows[] = {
 #define X(_level, _tag, _priority, _name, _alias) [_level] = {_tag, _priority, _name, _alias},
 #include "levels.def"
 #undef X
 };
-_Static_assert(sizeof _level_rows / sizeof _level_rows[0] == EML_LEVEL_ROW_COUNT, "levels.def: one entry per row");
+_Static_assert(sizeof g_level_rows / sizeof g_level_rows[0] == EML_LEVEL_ROW_COUNT, "levels.def: one entry per row");
 
 /*****************************************************************************************************************************************
- * MARK: PRIVATE FUNCTION DECLARATIONS
+ * PRIVATE FUNCTION DECLARATIONS
  *****************************************************************************************************************************************
  */
 
@@ -295,12 +298,12 @@ static void _dropped(void);
 /** @brief Before a line: the notice of the lines refused since the last one that reached a sink, through @p writer or to @p fd. */
 static void _announce_dropped(const log_cfg_t* cfg, eml_writer_fn writer, void* writer_ud, int fd);
 /**
- * @brief Emit one finished line from the calling thread's _line_tls: default path (lock-free write to the level's stream, or the single
+ * @brief Emit one finished line from the calling thread's g_line_tls: default path (lock-free write to the level's stream, or the single
  *        journal stream with the "<N>" prefix) or the custom writer (serialized by g_emit_mutex, NUL-terminated per the contract).
  */
 static void _emit_line(const log_cfg_t* cfg, eml_level_t level, size_t len);
 /**
- * @brief Format the header (optional timestamp, level, thread id, component) into the calling thread's _line_tls.
+ * @brief Format the header (optional timestamp, level, thread id, component) into the calling thread's g_line_tls.
  * @return header length; always leaves room for the TRUNCATED notice, a 3-byte marker and the newline.
  */
 static size_t _format_header(const log_cfg_t* cfg, eml_level_t level, const char* comp, uint64_t tid);
@@ -309,14 +312,14 @@ static void _vlog(const log_cfg_t* cfg, eml_level_t level, const char* comp, con
     __attribute__((format(printf, 4, 0)));
 
 /*****************************************************************************************************************************************
- * MARK: PUBLIC FUNCTIONS DEFINITIONS
+ * PUBLIC FUNCTIONS DEFINITIONS
  *****************************************************************************************************************************************
  */
 
 void emlog_init(int min_level, bool timestamps)
 {
     const int saved_errno = errno;
-    pthread_mutex_lock(&G.mutex);
+    pthread_mutex_lock(&g_logger.mutex);
     eml_level_t new_level;
     bool        env_known    = true;
     char        env_seen[33] = ""; /* an EMLOG_LEVEL no level names, cut for the WRN line below */
@@ -340,20 +343,20 @@ void emlog_init(int min_level, bool timestamps)
         new_level = (eml_level_t)min_level;
     }
     int new_use_ts = timestamps ? 1 : 0;
-    int need_tz    = new_use_ts && (!G.initialized || !atomic_load_explicit(&G.use_ts, memory_order_relaxed));
+    int need_tz    = new_use_ts && (!g_logger.initialized || !atomic_load_explicit(&g_logger.use_ts, memory_order_relaxed));
 
-    atomic_store_explicit(&G.min_level, (int)new_level, memory_order_relaxed);
-    atomic_store_explicit(&G.use_ts, new_use_ts, memory_order_relaxed);
+    atomic_store_explicit(&g_logger.min_level, (int)new_level, memory_order_relaxed);
+    atomic_store_explicit(&g_logger.use_ts, new_use_ts, memory_order_relaxed);
     /* systemd sets JOURNAL_STREAM ("<dev>:<inode>") when stdout/stderr ARE the journal. Then one stream and a "<N>" priority
      * prefix per line give journald real priorities (journalctl -p) and keep emission order (two streams are stamped
      * independently on arrival). Overridable after init with emlog_set_journal_mode(). */
-    atomic_store_explicit(&G.journal, getenv("JOURNAL_STREAM") != NULL ? 1 : 0, memory_order_relaxed);
+    atomic_store_explicit(&g_logger.journal, getenv("JOURNAL_STREAM") != NULL ? 1 : 0, memory_order_relaxed);
     if(need_tz) tzset();
-    G.initialized = 1;
-    ++G.init_gen;
-    pthread_mutex_unlock(&G.mutex);
+    g_logger.initialized = 1;
+    ++g_logger.init_gen;
+    pthread_mutex_unlock(&g_logger.mutex);
     EML_INFO("emlog", "Initialized emlog (level=%s, timestamps=%s, journal=%s)", _level_to_string(new_level),
-             new_use_ts ? "enabled" : "disabled", atomic_load_explicit(&G.journal, memory_order_relaxed) ? "stream" : "off");
+             new_use_ts ? "enabled" : "disabled", atomic_load_explicit(&g_logger.journal, memory_order_relaxed) ? "stream" : "off");
     if(!env_known) EML_WARN("emlog", "EMLOG_LEVEL=\"%s\" names no level (debug, info, warn, error, crit): logging at INF", env_seen);
     errno = saved_errno;
 }
@@ -363,17 +366,17 @@ void emlog_set_level(eml_level_t min_level)
     /* Negative would enable levels that don't exist; clamp to DBG. Values
      * above CRIT are legitimate: they disable all output. */
     if((int)min_level < 0) min_level = EML_LEVEL_DBG;
-    atomic_store_explicit(&G.min_level, (int)min_level, memory_order_relaxed);
+    atomic_store_explicit(&g_logger.min_level, (int)min_level, memory_order_relaxed);
 }
 
 void emlog_enable_timestamps(bool on)
 {
-    atomic_store_explicit(&G.use_ts, on ? 1 : 0, memory_order_relaxed);
+    atomic_store_explicit(&g_logger.use_ts, on ? 1 : 0, memory_order_relaxed);
 }
 
 void emlog_set_journal_mode(bool on)
 {
-    atomic_store_explicit(&G.journal, on ? 1 : 0, memory_order_relaxed);
+    atomic_store_explicit(&g_logger.journal, on ? 1 : 0, memory_order_relaxed);
 }
 
 void emlog_set_writer(eml_writer_fn fn, void* user)
@@ -386,18 +389,18 @@ void emlog_set_writer(eml_writer_fn fn, void* user)
      * already holds g_emit_mutex (taking it again would self-deadlock);
      * the swap is then sequenced within the callback and takes effect for
      * every later line. */
-    int own_emit = !_emitting_tls;
+    int own_emit = !g_emitting_tls;
     if(own_emit) pthread_mutex_lock(&g_emit_mutex);
-    pthread_mutex_lock(&G.mutex);
-    G.writer    = fn;
-    G.writer_ud = user;
-    pthread_mutex_unlock(&G.mutex);
+    pthread_mutex_lock(&g_logger.mutex);
+    g_logger.writer    = fn;
+    g_logger.writer_ud = user;
+    pthread_mutex_unlock(&g_logger.mutex);
     if(own_emit) pthread_mutex_unlock(&g_emit_mutex);
 }
 
 void emlog_set_writev_flush(bool on)
 {
-    atomic_store_explicit(&G.writev_flush, on ? 1 : 0, memory_order_relaxed);
+    atomic_store_explicit(&g_logger.writev_flush, on ? 1 : 0, memory_order_relaxed);
 }
 
 unsigned long emlog_dropped_lines(void)
@@ -408,24 +411,24 @@ unsigned long emlog_dropped_lines(void)
 void emlog_log(eml_level_t level, const char* comp, const char* fmt, ...)
 {
     /* Lock-free early drop: rejected lines cost one relaxed atomic load — and leave errno alone. */
-    if((int)level < atomic_load_explicit(&G.min_level, memory_order_relaxed)) return;
+    if((int)level < atomic_load_explicit(&g_logger.min_level, memory_order_relaxed)) return;
     /* A custom writer logging from inside its own callback would self-deadlock on g_emit_mutex and clobber the thread's line
      * buffer mid-callback; drop the reentrant line (the outer line still emits). */
-    if(_emitting_tls) return;
+    if(g_emitting_tls) return;
     /* errno-transparent: everything below (clock, localtime, snprintf, write) may set errno; a logger must never change what
      * the caller is about to report — `EML_ERROR(...); return -errno;` is a common and legitimate shape. */
     const int saved_errno = errno;
     log_cfg_t cfg;
-    cfg.use_ts       = atomic_load_explicit(&G.use_ts, memory_order_relaxed);
-    cfg.journal      = atomic_load_explicit(&G.journal, memory_order_relaxed);
-    cfg.writev_flush = atomic_load_explicit(&G.writev_flush, memory_order_relaxed);
-    _emitting_tls    = 1;
+    cfg.use_ts       = atomic_load_explicit(&g_logger.use_ts, memory_order_relaxed);
+    cfg.journal      = atomic_load_explicit(&g_logger.journal, memory_order_relaxed);
+    cfg.writev_flush = atomic_load_explicit(&g_logger.writev_flush, memory_order_relaxed);
+    g_emitting_tls   = 1;
     va_list ap;
     va_start(ap, fmt);
     _vlog(&cfg, level, comp, fmt, ap);
     va_end(ap);
-    _emitting_tls = 0;
-    errno         = saved_errno;
+    g_emitting_tls = 0;
+    errno          = saved_errno;
 }
 
 void emlog_log_errno(eml_level_t level, const char* comp, int err, const char* fmt, ...)
@@ -449,13 +452,13 @@ void emlog_log_errno(eml_level_t level, const char* comp, int err, const char* f
 }
 
 /*****************************************************************************************************************************************
- * MARK: PRIVATE FUNCTION DEFINITIONS
+ * PRIVATE FUNCTION DEFINITIONS
  *****************************************************************************************************************************************
  */
 
 static const char* _level_to_string(eml_level_t level)
 {
-    return ((unsigned)level < (unsigned)EML_LEVEL_ROW_COUNT) ? _level_rows[level].tag : "UNK";
+    return ((unsigned)level < (unsigned)EML_LEVEL_ROW_COUNT) ? g_level_rows[level].tag : "UNK";
 }
 static eml_level_t _string_to_level(const char* s, bool* known)
 {
@@ -463,7 +466,7 @@ static eml_level_t _string_to_level(const char* s, bool* known)
     if(!s || !*s) return EML_LEVEL_INFO;
     for(size_t i = 0; i < (size_t)EML_LEVEL_ROW_COUNT; ++i)
     {
-        const eml_level_row_t* r = &_level_rows[i];
+        const eml_level_row_t* r = &g_level_rows[i];
         if(!strcasecmp(s, r->name) || !strcasecmp(s, r->tag) || (r->alias && !strcasecmp(s, r->alias))) return (eml_level_t)i;
     }
     *known = false;
@@ -497,8 +500,8 @@ static void _copy_cached_ts(char* out, size_t n, unsigned ms)
     /* Compose in a buffer that provably fits the worst case (prefix 31 + '.' + 3 digits +
      * tz 7 + NUL = 43): -Wformat-truncation=2 assumes an unknown-size destination is size 1,
      * so formatting straight into the caller's buffer can never be warning-clean. */
-    char tmp[sizeof _ts_cache_prefix_tls + 4 + sizeof _ts_cache_tz_tls];
-    int  w = snprintf(tmp, sizeof tmp, "%s.%03u%s", _ts_cache_prefix_tls, ms, _ts_cache_tz_tls);
+    char tmp[sizeof g_ts_cache_prefix_tls + 4 + sizeof g_ts_cache_tz_tls];
+    int  w = snprintf(tmp, sizeof tmp, "%s.%03u%s", g_ts_cache_prefix_tls, ms, g_ts_cache_tz_tls);
     if(w < 0)
     {
         out[0] = '\0';
@@ -534,7 +537,7 @@ static void _fmt_time_iso8601(char* out, size_t n, unsigned* msec_out)
     /* Fast path: if seconds match the thread-local cache, avoid any
      * locking or further calls. We append ms and tz to the cached prefix residing in thread-local storage.
      */
-    if(sec == (time_t)_ts_cache_sec_tls)
+    if(sec == (time_t)g_ts_cache_sec_tls)
     {
         _copy_cached_ts(out, n, ms);
         if(msec_out) *msec_out = ms;
@@ -544,7 +547,7 @@ static void _fmt_time_iso8601(char* out, size_t n, unsigned* msec_out)
     /* Slow path: second changed for this thread -> rebuild this thread's
      * cache using thread-local storage. No global mutex needed since each thread updates its own cache.
      */
-    if(sec != (time_t)_ts_cache_sec_tls)
+    if(sec != (time_t)g_ts_cache_sec_tls)
     {
         struct tm tm;
         /* localtime_r is thread-safe and will populate tm for the
@@ -556,9 +559,9 @@ static void _fmt_time_iso8601(char* out, size_t n, unsigned* msec_out)
          * Use strftime which is safer for locale-aware date/time formatting and avoids compiler warnings about format truncation on
          * snprintf. strftime writes a NUL-terminated string on success; fall back to empty prefix on failure.
          */
-        if(!strftime(_ts_cache_prefix_tls, sizeof _ts_cache_prefix_tls, "%Y-%m-%dT%H:%M:%S", &tm))
+        if(!strftime(g_ts_cache_prefix_tls, sizeof g_ts_cache_prefix_tls, "%Y-%m-%dT%H:%M:%S", &tm))
         {
-            _ts_cache_prefix_tls[0] = '\0';
+            g_ts_cache_prefix_tls[0] = '\0';
         }
 
         /* Build timezone offset as +HH:MM or -HH:MM. Using strftime(%z)
@@ -568,20 +571,20 @@ static void _fmt_time_iso8601(char* out, size_t n, unsigned* msec_out)
         if(strftime(z, sizeof z, "%z", &tm) && strlen(z) >= 5)
         {
             /* z is e.g. +0200 or -0530; convert to +02:00 */
-            _ts_cache_tz_tls[0] = z[0];
-            _ts_cache_tz_tls[1] = z[1];
-            _ts_cache_tz_tls[2] = z[2];
-            _ts_cache_tz_tls[3] = ':';
-            _ts_cache_tz_tls[4] = z[3];
-            _ts_cache_tz_tls[5] = z[4];
-            _ts_cache_tz_tls[6] = '\0';
+            g_ts_cache_tz_tls[0] = z[0];
+            g_ts_cache_tz_tls[1] = z[1];
+            g_ts_cache_tz_tls[2] = z[2];
+            g_ts_cache_tz_tls[3] = ':';
+            g_ts_cache_tz_tls[4] = z[3];
+            g_ts_cache_tz_tls[5] = z[4];
+            g_ts_cache_tz_tls[6] = '\0';
         }
         else
         {
-            memcpy(_ts_cache_tz_tls, "+00:00", sizeof "+00:00");
+            memcpy(g_ts_cache_tz_tls, "+00:00", sizeof "+00:00");
         }
 
-        _ts_cache_sec_tls = sec; /* publish updated cache for this thread */
+        g_ts_cache_sec_tls = sec; /* publish updated cache for this thread */
     }
     /* Compose final string using thread-local cache. */
     _copy_cached_ts(out, n, ms);
@@ -590,7 +593,7 @@ static void _fmt_time_iso8601(char* out, size_t n, unsigned* msec_out)
 
 static int _level_to_journal_priority(eml_level_t l)
 {
-    return ((unsigned)l < (unsigned)EML_LEVEL_ROW_COUNT) ? _level_rows[l].priority : 6; /* LOG_INFO */
+    return ((unsigned)l < (unsigned)EML_LEVEL_ROW_COUNT) ? g_level_rows[l].priority : 6; /* LOG_INFO */
 }
 
 static int _writev_all(int fd, struct iovec* iov, int iovcnt)
@@ -670,15 +673,15 @@ static void _emit_line(const log_cfg_t* cfg, eml_level_t level, size_t len)
     /* Custom writer: serialized by g_emit_mutex (the lifetime guarantee in emlog_set_writer relies on it), handed the line
      * NUL-terminated and without the newline, per the emlog.h contract. */
     pthread_mutex_lock(&g_emit_mutex);
-    pthread_mutex_lock(&G.mutex);
-    eml_writer_fn writer    = G.writer;
-    void*         writer_ud = G.writer_ud;
-    pthread_mutex_unlock(&G.mutex);
+    pthread_mutex_lock(&g_logger.mutex);
+    eml_writer_fn writer    = g_logger.writer;
+    void*         writer_ud = g_logger.writer_ud;
+    pthread_mutex_unlock(&g_logger.mutex);
     if(writer)
     {
         _announce_dropped(cfg, writer, writer_ud, -1);
-        _line_tls[len] = '\0';
-        if(writer(level, _line_tls, len, writer_ud) < 0) _dropped();
+        g_line_tls[len] = '\0';
+        if(writer(level, g_line_tls, len, writer_ud) < 0) _dropped();
         pthread_mutex_unlock(&g_emit_mutex);
         return;
     }
@@ -690,7 +693,7 @@ static void _emit_line(const log_cfg_t* cfg, eml_level_t level, size_t len)
     int   fd  = fileno(out);
     if(cfg->writev_flush) fflush(out);
     _announce_dropped(cfg, NULL, NULL, cfg->journal ? fd : fileno(_default_stream(EML_LEVEL_WARN)));
-    _line_tls[len] = '\n';
+    g_line_tls[len] = '\n';
     char         pfx[3];
     struct iovec iov[2];
     int          cnt = 0;
@@ -703,7 +706,7 @@ static void _emit_line(const log_cfg_t* cfg, eml_level_t level, size_t len)
         iov[cnt].iov_len  = 3;
         ++cnt;
     }
-    iov[cnt].iov_base = _line_tls;
+    iov[cnt].iov_base = g_line_tls;
     iov[cnt].iov_len  = len + 1;
     ++cnt;
     if(_writev_all(fd, iov, cnt) != 0) _dropped();
@@ -719,13 +722,13 @@ static size_t _format_header(const log_cfg_t* cfg, eml_level_t level, const char
         _fmt_time_iso8601(ts, sizeof ts, &dummy_ms);
     }
     int h = cfg->use_ts
-              ? snprintf(_line_tls, cap, "%s %s [%llu] [%s] ", ts, _level_to_string(level), (unsigned long long)tid, comp ? comp : "-")
-              : snprintf(_line_tls, cap, "%s [%llu] [%s] ", _level_to_string(level), (unsigned long long)tid, comp ? comp : "-");
+              ? snprintf(g_line_tls, cap, "%s %s [%llu] [%s] ", ts, _level_to_string(level), (unsigned long long)tid, comp ? comp : "-")
+              : snprintf(g_line_tls, cap, "%s [%llu] [%s] ", _level_to_string(level), (unsigned long long)tid, comp ? comp : "-");
     if(h < 0) h = 0;
     if((size_t)h >= cap)
     {
         h = (int)cap - 1; /* absurd component name: keep the header, mark the cut */
-        memcpy(_line_tls + h - 3, "...", 3);
+        memcpy(g_line_tls + h - 3, "...", 3);
     }
     return (size_t)h;
 }
@@ -733,7 +736,7 @@ static size_t _format_header(const log_cfg_t* cfg, eml_level_t level, const char
 static void _vlog(const log_cfg_t* cfg, eml_level_t level, const char* comp, const char* fmt, va_list ap)
 {
     /*
-     * Runs on the calling thread with no lock held: header and message are formatted into the thread's own _line_tls, capped at
+     * Runs on the calling thread with no lock held: header and message are formatted into the thread's own g_line_tls, capped at
      * LOG_MAX_WRITE so the line is one atomic pipe write. The logger sizes nothing from its input and never touches the heap.
      * A message that does not fit is cut with a "..." marker and followed by a TRUNCATED notice carrying the same header.
      */
@@ -743,7 +746,7 @@ static void _vlog(const log_cfg_t* cfg, eml_level_t level, const char* comp, con
     const size_t   avail = cap - hlen;        /* >= 3 by construction */
     va_list        ap2;
     va_copy(ap2, ap);
-    int need = vsnprintf(_line_tls + hlen, avail + 1, fmt, ap2);
+    int need = vsnprintf(g_line_tls + hlen, avail + 1, fmt, ap2);
     va_end(ap2);
     size_t len;
     int    truncated = 0;
@@ -755,7 +758,7 @@ static void _vlog(const log_cfg_t* cfg, eml_level_t level, const char* comp, con
     {
         len       = hlen + avail;
         truncated = 1;
-        memcpy(_line_tls + len - 3, "...", 3);
+        memcpy(g_line_tls + len - 3, "...", 3);
     }
     else
     {
@@ -765,14 +768,14 @@ static void _vlog(const log_cfg_t* cfg, eml_level_t level, const char* comp, con
      * Every control byte in the message becomes a visible '?'; the header is generated text and needs no scan. */
     for(size_t i = hlen; i < len; ++i)
     {
-        const unsigned char c = (unsigned char)_line_tls[i];
-        if(c < 0x20u || c == 0x7fu) _line_tls[i] = '?';
+        const unsigned char c = (unsigned char)g_line_tls[i];
+        if(c < 0x20u || c == 0x7fu) g_line_tls[i] = '?';
     }
     _emit_line(cfg, level, len);
     if(truncated)
     {
         const size_t h2 = _format_header(cfg, level, comp, tid);
-        int          n = snprintf(_line_tls + h2, cap - h2 + 1, "TRUNCATED: message exceeded %zu bytes and was cut", (size_t)LOG_MAX_WRITE);
+        int n = snprintf(g_line_tls + h2, cap - h2 + 1, "TRUNCATED: message exceeded %zu bytes and was cut", (size_t)LOG_MAX_WRITE);
         if(n < 0) n = 0;
         size_t len2 = h2 + (size_t)n;
         if(len2 > cap) len2 = cap;

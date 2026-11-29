@@ -101,8 +101,8 @@ static void test_private_get_thread_id(void** state)
 static void set_cache(const char* prefix, const char* tz)
 {
     /* Always NUL-terminate, even if prefix/tz are long */
-    snprintf(_ts_cache_prefix_tls, sizeof _ts_cache_prefix_tls, "%s", prefix);
-    snprintf(_ts_cache_tz_tls, sizeof _ts_cache_tz_tls, "%s", tz);
+    snprintf(g_ts_cache_prefix_tls, sizeof g_ts_cache_prefix_tls, "%s", prefix);
+    snprintf(g_ts_cache_tz_tls, sizeof g_ts_cache_tz_tls, "%s", tz);
 }
 
 static void fill_bytes(void* p, size_t n, unsigned char v)

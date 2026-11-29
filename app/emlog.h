@@ -8,11 +8,19 @@
  * The API aims to be minimal and stable to allow building a small static library that other projects can embed. All public symbols are
  * declared here and documented with Doxygen for easy generation of reference docs.
  *
+ * @author  Roman Horshkov <https://github.com/RomanHorshkov>
+ * @date    november 2025
+ *
  * License: MIT Copyright: 2025 Roman Horshkov
  */
 
 #ifndef EMLOG_H
 #define EMLOG_H
+
+/*****************************************************************************************************************************************
+ * INCLUDES
+ *****************************************************************************************************************************************
+ */
 
 #include <errno.h> /* EML_PERR reads errno; consumers must not need to include it themselves */
 #include <stdbool.h>
@@ -23,6 +31,37 @@
 extern "C"
 {
 #endif
+
+/*****************************************************************************************************************************************
+ * PUBLIC DEFINES
+ *****************************************************************************************************************************************
+ */
+
+/* Short logging macros for easy call-sites. These forward to emlog_log().
+ * Example: EML_INFO("main", "listening on %d", port);
+ */
+#define EML_DBG(tag, ...)   emlog_log(EML_LEVEL_DBG, tag, __VA_ARGS__)
+#define EML_INFO(tag, ...)  emlog_log(EML_LEVEL_INFO, tag, __VA_ARGS__)
+#define EML_WARN(tag, ...)  emlog_log(EML_LEVEL_WARN, tag, __VA_ARGS__)
+#define EML_ERROR(tag, ...) emlog_log(EML_LEVEL_ERROR, tag, __VA_ARGS__)
+#define EML_CRIT(tag, ...)  emlog_log(EML_LEVEL_CRIT, tag, __VA_ARGS__)
+
+/**
+ * @brief Helper that logs errno using the current global errno value.
+ *
+ * Usage: EML_PERR("mod", "failed to open %s", path);
+ */
+#define EML_PERR(tag, ...)                                       \
+    do                                                           \
+    {                                                            \
+        int __e = errno;                                         \
+        emlog_log_errno(EML_LEVEL_ERROR, tag, __e, __VA_ARGS__); \
+    } while(0)
+
+/*****************************************************************************************************************************************
+ * PUBLIC TYPES
+ *****************************************************************************************************************************************
+ */
 
 /**
  * @brief Logging levels used by the library.
@@ -60,6 +99,11 @@ typedef enum
  * @return ssize_t Number of bytes written or negative on error.
  */
 typedef ssize_t (*eml_writer_fn)(eml_level_t lvl, const char* line, size_t n, void* user);
+
+/*****************************************************************************************************************************************
+ * PUBLIC FUNCTION DECLARATIONS
+ *****************************************************************************************************************************************
+ */
 
 /**
  * @brief Initialize the global logger state.
@@ -178,27 +222,6 @@ void emlog_log(eml_level_t level, const char* comp, const char* fmt, ...) __attr
  * @param fmt printf-style format string and args.
  */
 void emlog_log_errno(eml_level_t level, const char* comp, int err, const char* fmt, ...) __attribute__((format(printf, 4, 5)));
-
-/* Short logging macros for easy call-sites. These forward to emlog_log().
- * Example: EML_INFO("main", "listening on %d", port);
- */
-#define EML_DBG(tag, ...)   emlog_log(EML_LEVEL_DBG, tag, __VA_ARGS__)
-#define EML_INFO(tag, ...)  emlog_log(EML_LEVEL_INFO, tag, __VA_ARGS__)
-#define EML_WARN(tag, ...)  emlog_log(EML_LEVEL_WARN, tag, __VA_ARGS__)
-#define EML_ERROR(tag, ...) emlog_log(EML_LEVEL_ERROR, tag, __VA_ARGS__)
-#define EML_CRIT(tag, ...)  emlog_log(EML_LEVEL_CRIT, tag, __VA_ARGS__)
-
-/**
- * @brief Helper that logs errno using the current global errno value.
- *
- * Usage: EML_PERR("mod", "failed to open %s", path);
- */
-#define EML_PERR(tag, ...)                                       \
-    do                                                           \
-    {                                                            \
-        int __e = errno;                                         \
-        emlog_log_errno(EML_LEVEL_ERROR, tag, __e, __VA_ARGS__); \
-    } while(0)
 
 #ifdef __cplusplus
 }
