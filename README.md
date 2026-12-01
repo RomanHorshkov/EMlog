@@ -9,7 +9,7 @@ EMLog — Minimal thread-safe logging
 
 Built on: CODE CODE-1 (C coding rules), checked by ./utils/kyr_code_style.sh
 
-**📦 [Download the latest release](https://github.com/RomanHorshkov/EMlog/releases/latest)** — `.deb` packages, tarball, `SHA256SUMS`.
+**📦 [Download the latest release](https://github.com/RomanHorshkov/EMlog/releases/latest)** — `.deb` packages, their `.buildinfo`, `SHA256SUMS`.
 
 Overview
 --------
@@ -64,12 +64,12 @@ GCC_BUILD_ENABLE_TSAN=1 ./utils/build_tsan_tests.sh
 Release process
 ----------------
 
-Releases are tag-driven. See [RELEASING.md](./RELEASING.md) for the exact
-merge, tag, and publish flow. Each GitHub Release attaches both debs, a
-header+libs tarball, and `SHA256SUMS`. No GitHub release is published for
-the current version (1.5.2), nor for 1.5.1, the last tagged one: its debs are built
-twice to one hash in kyr-build's noble build root, tagged `v1.5.1`, and pinned by
-sha256 in the consumers' `deps.txt`.
+Releases come from the release train; CI verifies them. See [RELEASING.md](./RELEASING.md)
+for the flow: two builds to one hash in kyr-build's noble build root, a draft
+GitHub release with both debs, one `.buildinfo` per deb and `SHA256SUMS`, the
+signed tag, then the release published and checked; `release.yml` on the tag
+runs the Quality gate and verifies the published release. The consumers pin each
+deb by sha256 in their `deps.txt`.
 
 CI (`quality.yml`, cicd `c-quality`) runs the same wrappers, plus compiler portability (gcc + clang, `-Werror`), ThreadSanitizer and the package install + smoke test; `security.yml` runs GCC's `-fanalyzer`.
 

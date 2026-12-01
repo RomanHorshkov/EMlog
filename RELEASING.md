@@ -1,67 +1,59 @@
 # Releasing EMlog
 
-This project is set up so a Git tag is the release trigger.
-
-Today the release line is `together` (master waits for the owner): a release
-is built twice to one hash in kyr-build's noble build root, tagged
-`v<VERSION>`, and pinned by sha256 in its consumers' `deps.txt`; no GitHub
-release is published for the current version (1.5.2). The tag-driven flow
-below is the CI path that publishes one.
+Releases come from the release train; CI verifies them and publishes nothing. The release line is `together`, fast-forwarded
+into `master`.
 
 ## Release flow
 
-1. Make sure the branch you want to release is green locally.
+1. Make sure the release commit is green locally, `VERSION` bumped.
    Run:
    ```sh
    ./utils/run_pipeline.sh
    ```
 
-2. Bump `VERSION` if the release version changed.
-
-3. Merge the release candidate branch into `master`.
-
-4. Update local `master`.
-   Run:
+2. Build it twice from two clean clones of that commit, each in kyr-build's pinned noble build root:
    ```sh
-   git checkout master
-   git pull --ff-only origin master
+   ./utils/deps.sh sysroot
+   build/sysroot/share/kyr-build/build_root.sh enter --offline -- ./utils/build_deb.sh
    ```
+   `build/debs/SHA256SUMS` and every `.buildinfo` must be equal in the two clones.
 
-5. Create an annotated tag that matches `VERSION`.
+3. Make a draft GitHub release `v<VERSION>` at that commit with both debs, one `.buildinfo` per deb and `SHA256SUMS`; download it
+   back and check it (`sha256sum --check --strict SHA256SUMS`, every file equal to the build's).
+
+4. Push the SSH-signed annotated tag at that commit, alone; GitHub's ref must be the tag object.
    Example for `VERSION=1.2.0`:
    ```sh
-   git tag -a v1.2.0 -m "EMlog v1.2.0"
+   git tag -s v1.2.0 -m "EMlog 1.2.0" <commit>
+   git push origin refs/tags/v1.2.0
    ```
 
-6. Push `master`, then push the tag.
-   Run:
-   ```sh
-   git push origin master
-   git push origin v1.2.0
-   ```
+5. Publish the draft (`gh release edit v1.2.0 --draft=false --verify-tag`), then download every asset again and check it.
 
-7. GitHub Actions `release.yml` will:
-   - run the full `Quality` gate (build, compiler portability, unit tests +
+6. GitHub Actions `release.yml`, on the tag:
+   - runs the full `Quality` gate (build, compiler portability, unit tests +
      coverage, integration test, sanitizers, ThreadSanitizer, package smoke
      test) via `workflow_call`
-   - build the hardened, release-profile Debian packages (`libemlog` + `libemlog-dev`)
-   - generate `SHA256SUMS`
-   - publish a GitHub Release with the artifacts attached
+   - then cicd's `c-release.yml@v2.3.3` verifies the published release: the tag
+     equals `v<VERSION>`, every asset but `SHA256SUMS` and the `.buildinfo`
+     files is in `SHA256SUMS` at its hash. It waits up to about 30 minutes for
+     the publication and fails when the release is still missing (a train
+     publishes before it tags). It builds and publishes nothing.
 
-   No build-provenance attestation: that GitHub feature is unavailable for
-   user-owned private repositories.
+   Run by hand (`workflow_dispatch`), `release.yml` builds the debs twice on two
+   runners and compares every hash, publishing nothing. No build-provenance
+   attestation.
 
 ## Important rules
 
 - The tag must match `VERSION` exactly.
   If `VERSION` is `1.2.0`, the tag must be `v1.2.0`.
 
-- Release tags should always be annotated tags, not lightweight tags.
+- Release tags are SSH-signed annotated tags, never lightweight; a pushed tag
+  is never moved, deleted or recreated.
 
-- Do not tag from a branch that is not the exact code you want released.
-
-- A release only publishes if the `Quality` gate passes. There is no way to
-  bypass it from a tag push.
+- Tag only the commit both builds came from (the `.buildinfo` files'
+  `Git-Commit`).
 
 ## Published release artifacts
 
@@ -70,5 +62,6 @@ Each GitHub Release publishes:
 - `libemlog_<version>_<arch>.deb` — runtime package (shared library)
 - `libemlog-dev_<version>_<arch>.deb` — development package (header, static
   library, linker symlink; depends on the exact-version runtime package)
-- `emlog-<version>-linux-x86_64.tar.gz` — header + libraries tarball
-- `SHA256SUMS`
+- one `.buildinfo` per deb — the build's record (commit, build root,
+  toolchain, inputs)
+- `SHA256SUMS` — the debs
