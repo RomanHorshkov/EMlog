@@ -10,6 +10,8 @@ into `master`.
    ```sh
    ./utils/run_pipeline.sh
    ```
+   Its stage `reproducible` (`utils/check_reproducible.sh`) builds the debs again in a fresh clone of the commit and wants the
+   same `SHA256SUMS`.
 
 2. Build it twice from two clean clones of that commit, each in kyr-build's pinned noble build root:
    ```sh
